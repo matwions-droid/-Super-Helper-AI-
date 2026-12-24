@@ -61,7 +61,7 @@ class FloatingWindowService : Service() {
         expanded = false
         panel?.let { runCatching { windowManager.removeView(it) } }
         panel = null
-        val size = (38 * resources.displayMetrics.density).toInt()
+        val size = (64 * resources.displayMetrics.density).toInt() // approximately 1 cm
         val view = TextView(this).apply {
             text = "✦"
             textSize = 23f
