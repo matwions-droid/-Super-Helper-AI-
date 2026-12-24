@@ -84,6 +84,7 @@ class FloatingWindowService : Service() {
     private fun showBubble() {
         panel?.let { runCatching { windowManager.removeView(it) } }
         panel = null
+        answerView = null
         val density = resources.displayMetrics.density
         val size = (64 * density).toInt()
         val view = TextView(this).apply {
