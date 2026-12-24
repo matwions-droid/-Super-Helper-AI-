@@ -9,21 +9,18 @@ import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeBackend
-import com.google.firebase.ai.ai
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 class FloatingWindowService : Service() {
@@ -31,44 +28,32 @@ class FloatingWindowService : Service() {
     private var bubble: TextView? = null
     private var panel: LinearLayout? = null
     private lateinit var params: WindowManager.LayoutParams
-    private var expanded = false
     private var downX = 0f
     private var downY = 0f
     private var startX = 0
     private var startY = 0
     private var dragged = false
-
     private val purple = Color.rgb(124, 78, 255)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val geminiModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI())
-            .generativeModel("gemini-4-hydrogen")
-    }
 
     override fun onCreate() {
         super.onCreate()
-        Firebase.initialize(context = this)
-        Firebase.appCheck.installAppCheckProviderFactory(
-            DebugAppCheckProviderFactory.getInstance()
-        )
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         showBubble()
     }
 
-    private fun baseParams(width: Int, height: Int): WindowManager.LayoutParams =
-        WindowManager.LayoutParams(
-            width, height,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 180
-        }
+    private fun baseParams(width: Int, height: Int) = WindowManager.LayoutParams(
+        width, height,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        x = 24
+        y = 180
+    }
 
-    private fun rounded(color: Int, radius: Float, stroke: Int = 0): GradientDrawable =
+    private fun rounded(color: Int, radius: Float, stroke: Int = 0) =
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = radius
@@ -76,16 +61,16 @@ class FloatingWindowService : Service() {
         }
 
     private fun showBubble() {
-        expanded = false
         panel?.let { runCatching { windowManager.removeView(it) } }
         panel = null
-        val size = (64 * resources.displayMetrics.density).toInt() // approximately 1 cm
+        val density = resources.displayMetrics.density
+        val size = (64 * density).toInt()
         val view = TextView(this).apply {
             text = "✦"
             textSize = 23f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = rounded(purple, 14f * resources.displayMetrics.density)
+            background = rounded(purple, 14f * density)
             elevation = 12f
             setOnTouchListener { _, event -> handleBubbleTouch(event) }
         }
@@ -122,7 +107,6 @@ class FloatingWindowService : Service() {
     private fun showPanel() {
         bubble?.let { runCatching { windowManager.removeView(it) } }
         bubble = null
-        expanded = true
         val density = resources.displayMetrics.density
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -147,10 +131,13 @@ class FloatingWindowService : Service() {
         header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(close)
         val answer = TextView(this).apply {
-            text = "Привіт! Я тут. Напиши запитання — поле чату готове до підключення AI."
+            text = "Привіт! Напиши запитання — відповім через Gemini."
             textSize = 14f
             setTextColor(Color.WHITE)
-            setPadding(0, (18*density).toInt(), 0, (18*density).toInt())
+            setPadding(0, (12*density).toInt(), 0, (12*density).toInt())
+        }
+        val scroll = ScrollView(this).apply {
+            addView(answer)
         }
         val input = EditText(this).apply {
             hint = "Напиши повідомлення…"
@@ -169,16 +156,21 @@ class FloatingWindowService : Service() {
             setPadding(12, 12, 12, 12)
             setOnClickListener {
                 val message = input.text.toString().trim()
+                val key = ApiKeyStore.read(this@FloatingWindowService)
+                if (key.isBlank()) {
+                    Toast.makeText(this@FloatingWindowService, "Додай ключ Gemini у головному екрані додатка.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
                 if (message.isNotEmpty()) {
                     input.setText("")
-                    answer.text = "Gemini думає..."
+                    answer.text = "Gemini думає…"
                     isEnabled = false
                     serviceScope.launch {
                         try {
-                            val response = geminiModel.generateContent(message)
-                            answer.text = response.text ?: "Gemini не повернув текстову відповідь."
+                            val response = withContext(Dispatchers.IO) { GeminiApi.ask(key, message) }
+                            answer.text = response
                         } catch (error: Exception) {
-                            answer.text = "Не вдалося зв'язатися з Gemini. Перевір Firebase, google-services.json та App Check. Деталі: ${error.localizedMessage ?: "невідома помилка"}"
+                            answer.text = "Не вдалося отримати відповідь: ${error.localizedMessage ?: "невідома помилка"}"
                         } finally {
                             isEnabled = true
                         }
@@ -187,14 +179,11 @@ class FloatingWindowService : Service() {
             }
         }
         root.addView(header)
-        root.addView(answer)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(input, LinearLayout.LayoutParams(-1, (48*density).toInt()))
         root.addView(send, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8*density).toInt() })
-        val w = (290*density).toInt()
-        val h = (250*density).toInt()
-        val p = baseParams(w, h).apply {
-            flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        val p = baseParams((300*density).toInt(), (340*density).toInt()).apply {
+            flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             x = params.x.coerceAtLeast(0)
             y = params.y.coerceAtLeast(0)
         }
