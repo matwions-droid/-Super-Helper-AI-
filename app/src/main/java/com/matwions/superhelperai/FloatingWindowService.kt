@@ -46,10 +46,12 @@ class FloatingWindowService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         if (intent?.action == ACTION_OCR_TEXT) {
+            if (answerView == null) showPanel()
             val recognized = intent.getStringExtra(EXTRA_OCR_TEXT).orEmpty()
             if (recognized.isBlank()) { answerView?.text = "Не вдалося розпізнати текст на екрані."; return START_NOT_STICKY }
             answerView?.text = "Знайшов текст. Аналізую запитання…"
             val key = ApiKeyStore.read(this)
+            if (key.isBlank()) { answerView?.text = "Спочатку додай Gemini API key у головному екрані."; return START_NOT_STICKY }
             serviceScope.launch {
                 try {
                     val prompt = "Прочитай текст із екрана. Визнач запитання та дай зрозумілу відповідь українською. Якщо запитань декілька — відповідай по черзі. Текст:\\n$recognized"
