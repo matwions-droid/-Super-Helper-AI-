@@ -15,6 +15,15 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeBackend
+import com.google.firebase.ai.ai
+import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 class FloatingWindowService : Service() {
@@ -30,9 +39,18 @@ class FloatingWindowService : Service() {
     private var dragged = false
 
     private val purple = Color.rgb(124, 78, 255)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val geminiModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI())
+            .generativeModel("gemini-4-hydrogen")
+    }
 
     override fun onCreate() {
         super.onCreate()
+        Firebase.initialize(context = this)
+        Firebase.appCheck.installAppCheckProviderFactory(
+            DebugAppCheckProviderFactory.getInstance()
+        )
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         showBubble()
     }
@@ -152,9 +170,19 @@ class FloatingWindowService : Service() {
             setOnClickListener {
                 val message = input.text.toString().trim()
                 if (message.isNotEmpty()) {
-                    answer.text = "Повідомлення: $message\n\nДля справжніх AI-відповідей потрібно під'єднати API."
                     input.setText("")
-                    Toast.makeText(this@FloatingWindowService, "AI ще не під'єднаний", Toast.LENGTH_SHORT).show()
+                    answer.text = "Gemini думає..."
+                    isEnabled = false
+                    serviceScope.launch {
+                        try {
+                            val response = geminiModel.generateContent(message)
+                            answer.text = response.text ?: "Gemini не повернув текстову відповідь."
+                        } catch (error: Exception) {
+                            answer.text = "Не вдалося зв'язатися з Gemini. Перевір Firebase, google-services.json та App Check. Деталі: ${error.localizedMessage ?: "невідома помилка"}"
+                        } finally {
+                            isEnabled = true
+                        }
+                    }
                 }
             }
         }
@@ -178,6 +206,7 @@ class FloatingWindowService : Service() {
     override fun onDestroy() {
         bubble?.let { runCatching { windowManager.removeView(it) } }
         panel?.let { runCatching { windowManager.removeView(it) } }
+        serviceScope.cancel()
         super.onDestroy()
     }
 
