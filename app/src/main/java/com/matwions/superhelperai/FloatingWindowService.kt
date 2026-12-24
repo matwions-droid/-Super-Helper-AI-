@@ -33,6 +33,7 @@ class FloatingWindowService : Service() {
     private var startX = 0
     private var startY = 0
     private var dragged = false
+    private var answerView: TextView? = null
     private val purple = Color.rgb(124, 78, 255)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -40,6 +41,24 @@ class FloatingWindowService : Service() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         showBubble()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_OCR_TEXT) {
+            val recognized = intent.getStringExtra(EXTRA_OCR_TEXT).orEmpty()
+            if (recognized.isBlank()) { answerView?.text = "Не вдалося розпізнати текст на екрані."; return START_NOT_STICKY }
+            answerView?.text = "Знайшов текст. Аналізую запитання…"
+            val key = ApiKeyStore.read(this)
+            serviceScope.launch {
+                try {
+                    val prompt = "Прочитай текст із екрана. Визнач запитання та дай зрозумілу відповідь українською. Якщо запитань декілька — відповідай по черзі. Текст:\\n$recognized"
+                    val response = withContext(Dispatchers.IO) { GeminiApi.ask(key, prompt) }
+                    answerView?.text = response
+                } catch (error: Exception) { answerView?.text = "Помилка аналізу: ${error.localizedMessage ?: "невідома помилка"}" }
+            }
+        }
+        return START_STICKY
     }
 
     private fun baseParams(width: Int, height: Int) = WindowManager.LayoutParams(
@@ -128,7 +147,16 @@ class FloatingWindowService : Service() {
             gravity = Gravity.END
             setOnClickListener { showBubble() }
         }
+        val stop = TextView(this).apply {
+            text = "Вимкнути"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setPadding((8*density).toInt(), (6*density).toInt(), (8*density).toInt(), (6*density).toInt())
+            background = rounded(Color.rgb(190, 48, 75), 10f*density)
+            setOnClickListener { stopSelf() }
+        }
         header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(stop)
         header.addView(close)
         val answer = TextView(this).apply {
             text = "Привіт! Напиши запитання — відповім через Gemini."
@@ -136,6 +164,7 @@ class FloatingWindowService : Service() {
             setTextColor(Color.WHITE)
             setPadding(0, (12*density).toInt(), 0, (12*density).toInt())
         }
+        answerView = answer
         val scroll = ScrollView(this).apply {
             addView(answer)
         }
@@ -178,7 +207,20 @@ class FloatingWindowService : Service() {
                 }
             }
         }
+        val readScreen = TextView(this).apply {
+            text = "Зчитати запитання з екрана"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(70, 55, 115), 12f*density)
+            setPadding(10, 12, 10, 12)
+            setOnClickListener {
+                val capture = Intent(this@FloatingWindowService, ScreenCaptureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(capture)
+            }
+        }
         root.addView(header)
+        root.addView(readScreen, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8*density).toInt() })
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(input, LinearLayout.LayoutParams(-1, (48*density).toInt()))
         root.addView(send, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8*density).toInt() })
@@ -200,4 +242,10 @@ class FloatingWindowService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_STOP = "com.matwions.superhelperai.STOP"
+        const val ACTION_OCR_TEXT = "com.matwions.superhelperai.OCR_TEXT"
+        const val EXTRA_OCR_TEXT = "ocr_text"
+    }
 }
