@@ -96,6 +96,14 @@ class MainActivity : Activity() {
         root.addView(save)
         root.addView(enable)
         root.addView(note)
+        val brand = TextView(this).apply {
+            text = "By Pix Studio"
+            textSize = 12f
+            setTextColor(Color.rgb(190, 150, 255))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, 0)
+        }
+        root.addView(brand)
         setContentView(root)
     }
 }
