@@ -138,7 +138,7 @@ class FloatingWindowService : Service() {
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val title = TextView(this).apply {
-            text = "✦  Super Helper AI"
+            text = "✦  Super Helper AI  ·  By Pix Studio"
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
